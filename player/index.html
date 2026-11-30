@@ -83,7 +83,7 @@ function splitKey(title){let m=/^(.*?)[\s\-–]+([A-G](?:#|b)?m?)\s*$/.exec(titl
  m=/^(.*?)[\s\-–]+(דו|רה|מי|פה|סול|לה|סי)(?:\s+(דיאז|במול))?\s+(מינור|מז'ור|מזור|מג'ור)\s*$/.exec(title);if(m&&m[1].trim()){const L=Object.keys(KEYHE).find(k=>KEYHE[k]===m[2]);return [m[1].trim(),L+(m[3]==='דיאז'?'#':m[3]==='במול'?'b':'')+(m[4]==='מינור'?'m':'')]}
  m=/^([A-G](?:#|b)?m?)\s+(.+)$/.exec(title);if(m)return [m[2].trim(),m[1]];return [title,'']}
 // what is written or drawn on a song reaches every part: tied to a bar where the part knows its bars, otherwise at the same place on the page
-function notesFor(song,part){return (song.notes||[]).filter(n=>n.kind!=='banner'&&(n.bar==null||!!part.m))}
+function notesFor(song,part){return (song.notes||[]).filter(n=>n.kind!=='banner'&&(n.bar==null||!!part.m||!!n.det))}
 const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 G.MNC={INSTS,instHe,partFor,songKey,keyShow,subKey,splitKey,esc,notesFor};
 })(typeof window!=='undefined'?window:this);
@@ -93,8 +93,29 @@ G.MNC={INSTS,instHe,partFor,songKey,keyShow,subKey,splitKey,esc,notesFor};
 'use strict';
 const NS='http://www.w3.org/2000/svg';
 function h(tag,cls,par){const e=document.createElement(tag);if(cls)e.className=cls;if(par)par.appendChild(e);return e}
+// ----- a PDF or a picture does not say where its bars are, so the page is read: staves are five evenly spaced long lines,
+//       bar lines are thin vertical lines exactly as tall as the staff. Bars are counted in order, so bar 22 is bar 22 on every instrument's page.
+function readPage(cv){const W=cv.width,H=cv.height,d=cv.getContext('2d',{willReadFrequently:true}).getImageData(0,0,W,H).data,dk=new Uint8Array(W*H);
+ for(let i=0,j=0;i<dk.length;i++,j+=4)dk[i]=(d[j]*3+d[j+1]*6+d[j+2])<1650?1:0;
+ // long horizontal lines
+ const rows=[];for(let y=0;y<H;y++){const o=y*W;let best=0,bs=0,run=0,rs=0,gap=0;for(let x=0;x<W;x++){if(dk[o+x]){if(!run)rs=x;run+=gap+1;gap=0;if(run>best){best=run;bs=rs}}else if(run&&gap<2)gap++;else{run=0;gap=0}}if(best>=W*0.33)rows.push([y,bs,bs+best])}
+ const lines=[];rows.forEach(r=>{const l=lines[lines.length-1];if(l&&r[0]-l.y1<=1){l.y1=r[0];l.x0=Math.min(l.x0,r[1]);l.x1=Math.max(l.x1,r[2])}else lines.push({y0:r[0],y1:r[0],x0:r[1],x1:r[2]})});
+ const staves=[];for(let i=0;i+4<lines.length;){const L=lines.slice(i,i+5),c=L.map(l=>(l.y0+l.y1)/2),sp=(c[4]-c[0])/4;let ok=sp>=4&&sp<H/30;for(let k=0;k<4&&ok;k++)if(Math.abs(c[k+1]-c[k]-sp)>Math.max(1.5,sp*0.2))ok=false;
+  if(ok){staves.push({top:L[0].y0,bot:L[4].y1,sp,x0:Math.min(...L.map(l=>l.x0)),x1:Math.max(...L.map(l=>l.x1)),t1:L[0].y1,b0:L[4].y0});i+=5}else i++}
+ const col=(x,ya,yb)=>{ya=Math.max(0,Math.round(ya));yb=Math.min(H-1,Math.round(yb));if(yb<ya||x<0||x>=W)return 0;let n=0;for(let y=ya;y<=yb;y++)n+=dk[y*W+x];return n/(yb-ya+1)};
+ const area=(xa,xb,ya,yb,skipA,skipB)=>{xa=Math.max(0,Math.round(xa));xb=Math.min(W-1,Math.round(xb));ya=Math.max(0,Math.round(ya));yb=Math.min(H-1,Math.round(yb));let n=0,t=0;for(let y=ya;y<=yb;y++){if(y>=skipA-1&&y<=skipB+1)continue;for(let x=xa;x<=xb;x++){n+=dk[y*W+x];t++}}return t?n/t:0};
+ // staves joined by a line at their left edge are one system (two lines of one part)
+ const sys=[];staves.forEach(st=>{const pr=sys[sys.length-1],ls=pr&&pr.st[pr.st.length-1];let join=false;if(ls&&st.top-ls.bot<14*st.sp&&Math.abs(st.x0-ls.x0)<2*st.sp){for(let x=Math.round(ls.x0)-2;x<=ls.x0+4&&!join;x++)if(col(x,ls.bot+1,st.top-1)>0.9)join=true}if(join)pr.st.push(st);else sys.push({st:[st]})});
+ const out=[];for(const sy of sys){const F=sy.st[0],Lz=sy.st[sy.st.length-1],sp=F.sp,one=sy.st.length===1,top=F.top,bot=Lz.bot,x0=Math.min(...sy.st.map(s=>s.x0)),x1=Math.max(...sy.st.map(s=>s.x1)),cl=[];
+  for(let x=Math.round(x0);x<=x1;x++){if(col(x,F.top,F.bot)<0.95)continue;if(!one&&col(x,Lz.top,Lz.bot)<0.95)continue;if(col(x,top-0.75*sp,top-0.25*sp)>0.34||col(x,bot+0.25*sp,bot+0.75*sp)>0.34)continue;const c=cl[cl.length-1];if(c&&x-c.b<=0.9*sp)c.b=x;else cl.push({a:x,b:x})}
+  const good=cl.filter(c=>{if(c.b-c.a>0.45*sp)return true;/* a stem that happens to span the staff has a note head or a beam at its end */
+   return ![[c.a-0.95*sp,c.a-2],[c.b+2,c.b+0.95*sp]].some(([xa,xb])=>area(xa,xb,F.top-0.5*sp,F.top+0.5*sp,F.top,F.t1)>0.4||area(xa,xb,F.bot-0.5*sp,F.bot+0.5*sp,F.b0,F.bot)>0.4)});
+  const xs=[x0];good.forEach(c=>{const m=(c.a+c.b)/2;/* a repeat sign right after the clef opens the first bar of the line, it does not end one */if(m-x0<(c.b-c.a>0.45*sp?13:6)*sp)return;if(m-xs[xs.length-1]>=2*sp)xs.push(m);else if(xs.length>1)xs[xs.length-1]=m});if(x1-xs[xs.length-1]>2*sp)xs.push(x1);else if(xs.length>1)xs[xs.length-1]=x1;
+  if(xs.length<2||xs.length>18)continue;out.push({x:x0/W,y:top/H,w:(x1-x0)/W,h:(bot-top)/H,bars:xs.slice(0,-1).map((a,i)=>[a/W,(xs[i+1]-a)/W])})}
+ return out}
+const DMAPS=new Map();
 class SheetView{
- constructor(root,o){this.root=root;this.o=o||{};this.fit='page';this.page=1;this.n=0;this.pages=[];this.doc=null;this.token=0;this.notes=[];this.map=null;this.draw=null;this.hl=null;
+ constructor(root,o){this.root=root;this.o=o||{};this.fit='page';this.page=1;this.n=0;this.pages=[];this.doc=null;this.token=0;this.notes=[];this.map=null;this.dmap=null;this.draw=null;this.hl=null;
   root.classList.add('sv');this.wrap=h('div','sv-wrap',root);this.msg=h('div','sv-msg',root);this.msg.hidden=true;
   this._rz=()=>{clearTimeout(this._rt);this._rt=setTimeout(()=>this.layout(),120)};window.addEventListener('resize',this._rz);
   if(G.ResizeObserver){this._ro=new ResizeObserver(this._rz);this._ro.observe(root)}this._zoomInit()}
@@ -111,7 +132,7 @@ class SheetView{
  get zoomed(){return this.gest||this.zs>1.01}
  destroy(){window.removeEventListener('resize',this._rz);if(this._ro)this._ro.disconnect();this.clear()}
  say(t){this.msg.textContent=t||'';this.msg.hidden=!t}
- clear(){this.token++;if(this.doc&&this.doc.destroy){try{this.doc.destroy()}catch(e){}}this.doc=null;this.img=null;this.pages=[];this.n=0;this.wrap.innerHTML='';this.map=null;this.hl=null;this.zs=1;this.tx=this.ty=0;this.wrap.style.transform=''}
+ clear(){this.token++;if(this.doc&&this.doc.destroy){try{this.doc.destroy()}catch(e){}}this.doc=null;this.img=null;this.pages=[];this.n=0;this.wrap.innerHTML='';this.map=null;this.dmap=null;this.hl=null;this._rb=false;this.zs=1;this.tx=this.ty=0;this.wrap.style.transform=''}
  // part: {b:blobKey, ty:'pdf'|'jpg'|'png'}, buf: ArrayBuffer
  async open(part,buf,opt){opt=opt||{};this.clear();const tk=this.token;this.part=part;this.map=opt.map||null;this.notes=opt.notes||[];
   try{
@@ -122,7 +143,16 @@ class SheetView{
    else{const url=URL.createObjectURL(new Blob([buf],{type:part.ty==='png'?'image/png':'image/jpeg'}));const im=new Image();await new Promise((ok,no)=>{im.onload=ok;im.onerror=no;im.src=url});if(tk!==this.token)return false;
     this.img=im;this.n=1;this.pages.push({im,w:im.naturalWidth,h:im.naturalHeight})}
   }catch(e){if(tk===this.token)this.say('הקובץ לא נפתח');return false}
-  this.page=Math.max(1,Math.min(this.n,opt.page||1));this.say('');this.build();this.layout();return true}
+  this.page=Math.max(1,Math.min(this.n,opt.page||1));this.say('');this.build();this.layout();if(opt.bars||this.notes.some(n=>n.det))this.readBars();return true}
+ // reading the bars costs a moment, so it happens only when something is drawn on the page or is about to be
+ readBars(){if(this.map||this._rb||!this.n||!this.part)return;this._rb=true;this._read(this.token)}
+ // the bars of a page without a map are read once, a moment after the page is on the screen
+ async _read(tk){const key=this.part.b+'|'+(this.part.pg||[]).join(',');let m=DMAPS.get(key);
+  if(m===undefined){await new Promise(r=>setTimeout(r,180));if(tk!==this.token)return;m=[];m.sys=[];try{for(let i=0;i<this.pages.length;i++){const p=this.pages[i],Wd=1700,cv=document.createElement('canvas');cv.width=Wd;cv.height=Math.round(Wd*p.h/p.w);const g=cv.getContext('2d',{willReadFrequently:true});g.fillStyle='#fff';g.fillRect(0,0,cv.width,cv.height);
+     if(p.im)g.drawImage(p.im,0,0,cv.width,cv.height);else await p.pg.render({canvasContext:g,viewport:p.pg.getViewport({scale:Wd/p.w}),background:'#fff'}).promise;if(tk!==this.token)return;
+     readPage(cv).forEach(sy=>{const si=m.sys.length;m.sys.push({i:si,p:i+1,x:sy.x,y:sy.y,w:sy.w,h:sy.h});sy.bars.forEach(([x,w])=>m.push({n:m.length+1,p:i+1,s:si,x,y:sy.y,w,h:sy.h}))});cv.width=cv.height=0}}catch(e){m=null}
+   if(m&&(!m.length||m.sys.length<1))m=null;if(m){m.det=true;m.nb=m.length;m.ns=m.sys.length}if(DMAPS.size>40)DMAPS.clear();DMAPS.set(key,m)}
+  if(tk!==this.token)return;this.dmap=m;if(m)this.paintNotes();if(this.o.onBars)this.o.onBars(m)}
  build(){this.wrap.innerHTML='';this.pages.forEach((p,i)=>{const d=h('div','sv-pg',this.wrap);p.el=d;p.cv=h('canvas','',d);p.rw=0;const s=document.createElementNS(NS,'svg');s.setAttribute('class','sv-ov');s.setAttribute('viewBox','0 0 1000 '+(1000*p.h/p.w));s.setAttribute('preserveAspectRatio','none');d.appendChild(s);p.ov=s;
    s.addEventListener('pointerdown',e=>this._pd(e,i));s.addEventListener('pointermove',e=>this._pm(e,i));s.addEventListener('pointerup',e=>this._pu(e,i));s.addEventListener('pointercancel',e=>this._pu(e,i))});this.paintNotes()}
  perView(){if(this.fit!=='page'||this.n<2)return 1;const tw=this.o.two?this.o.two():'auto';if(tw==='1')return 1;if(tw==='2')return 2;const W=this.root.clientWidth,H=this.root.clientHeight,p=this.pages[0];return (W>H&&2*p.w*(H/p.h)<=W+2)?2:1}
@@ -144,14 +174,23 @@ class SheetView{
  // ----- notes drawn on the page. A stroke is {id,p:page,c:color,w,pts:[x,y,...]} in 0..1 of the page,
  //       or {bar,pts} relative to a bar box when the part has a bar map (so it lands right in every instrument).
  box(bar){return this.map&&this.map.find(b=>b.n===bar)}
- abs(nt){if(nt.bar==null)return this.n?{p:Math.max(1,Math.min(nt.p||1,this.n)),pts:nt.pts}:null;const b=this.box(nt.bar);if(!b)return null;const pts=[];for(let i=0;i<nt.pts.length;i+=2)pts.push(b.x+nt.pts[i]*b.w,b.y+nt.pts[i+1]*b.h);return {p:b.p,pts}}
- setNotes(list){this.notes=list||[];this.paintNotes()}
+ bx(n){const M=this.map||this.dmap;return M&&M.find(b=>b.n===n)}
+ // new strokes hold every point by its own bar (bar, across, down), so a stroke over several bars lands on the same bars in every part.
+ // on a page whose bars were read (not given), the count must agree with the page it was drawn on; otherwise the lines are matched, and failing that the same place on the page.
+ abs(nt){const flat=()=>this.n?{p:Math.max(1,Math.min(nt.p||1,this.n)),pts:nt.ap||nt.pts}:null;if(nt.bar==null)return flat();
+  if(!nt.pb){const b=this.box(nt.bar);if(!b)return null;const pts=[];for(let i=0;i<nt.pts.length;i+=2)pts.push(b.x+nt.pts[i]*b.w,b.y+nt.pts[i+1]*b.h);return {p:b.p,pts}}
+  let tr=nt.pts,get=n=>this.bx(n);if(nt.det){const m=this.dmap;if(this.map||!m)return nt.ap?flat():null;if(m.nb!==nt.det.nb){if(m.ns===nt.det.ns&&nt.sp){tr=nt.sp;get=i=>m.sys[i]}else return nt.ap?flat():null}}else if(!this.map)return null;
+  const pts=[];let p=null;for(let i=0;i+2<tr.length;i+=3){const b=get(tr[i]);if(!b)continue;if(p==null)p=b.p;if(b.p!==p)continue;pts.push(b.x+tr[i+1]*b.w,b.y+tr[i+2]*b.h)}return pts.length?{p,pts,pb:1}:null}
+ // a stroke that ran along one line may continue on the next line in another part: it is drawn in pieces
+ segs(a){const P=a.pts;if(!a.pb||P.length<=4)return [P];const g=[];for(let i=2;i<P.length;i+=2)g.push(Math.hypot(P[i]-P[i-2],(P[i+1]-P[i-1])*1.4));const md=g.slice().sort((x,y)=>x-y)[g.length>>1],lim=Math.max(0.08,6*md),out=[];let cur=[P[0],P[1]];
+  for(let i=2;i<P.length;i+=2){if(g[i/2-1]>lim){out.push(cur);cur=[]}cur.push(P[i],P[i+1])}out.push(cur);return out}
+ setNotes(list){this.notes=list||[];if(!this.dmap&&this.notes.some(n=>n.det))this.readBars();this.paintNotes()}
  paintNotes(){this.pages.forEach(p=>{if(!p||!p.ov)return;[...p.ov.querySelectorAll('.nt,.selbox')].forEach(e=>e.remove())});this.notes.forEach(nt=>{const a=this.abs(nt);if(!a)return;const p=this.pages[a.p-1];if(!p||!p.ov)return;const R=1000*p.h/p.w;
    if(nt.txt){const t=document.createElementNS(NS,'text');t.setAttribute('class','nt');t.setAttribute('x',a.pts[0]*1000);t.setAttribute('y',a.pts[1]*R);t.setAttribute('fill',nt.c||'#d21f3c');t.setAttribute('font-size',nt.s||30);t.setAttribute('font-weight','700');t.setAttribute('text-anchor','middle');t.textContent=nt.txt;t.dataset.id=nt.id;if(nt.box||nt.st){t.setAttribute('font-family','Georgia,"Times New Roman",serif');t.setAttribute('direction','ltr');t.setAttribute('unicode-bidi','bidi-override')}p.ov.appendChild(t);if(nt.box){try{const bb=t.getBBox(),r=document.createElementNS(NS,'rect'),pd=(nt.s||30)*0.22;r.setAttribute('class','nt');r.dataset.id=nt.id;r.setAttribute('x',bb.x-pd*1.6);r.setAttribute('y',bb.y-pd*0.5);r.setAttribute('width',bb.width+pd*3.2);r.setAttribute('height',bb.height+pd);r.setAttribute('fill','#fff');r.setAttribute('stroke',nt.c||'#111');r.setAttribute('stroke-width',Math.max(2.5,(nt.s||30)/11));p.ov.insertBefore(r,t)}catch(e){}}return}
-   const pl=document.createElementNS(NS,'polyline');let s='';for(let i=0;i<a.pts.length;i+=2)s+=(a.pts[i]*1000).toFixed(1)+','+(a.pts[i+1]*R).toFixed(1)+' ';pl.setAttribute('points',s);pl.setAttribute('class','nt');pl.setAttribute('fill','none');pl.setAttribute('stroke',nt.c||'#d21f3c');pl.setAttribute('stroke-width',nt.w||5);if(nt.o)pl.setAttribute('stroke-opacity',nt.o);pl.setAttribute('stroke-linecap',nt.o?'butt':'round');pl.setAttribute('stroke-linejoin','round');pl.dataset.id=nt.id;p.ov.appendChild(pl)});
+   this.segs(a).forEach(P=>{if(P.length<2)return;if(P.length===2)P=P.concat(P);const pl=document.createElementNS(NS,'polyline');let s='';for(let i=0;i<P.length;i+=2)s+=(P[i]*1000).toFixed(1)+','+(P[i+1]*R).toFixed(1)+' ';pl.setAttribute('points',s);pl.setAttribute('class','nt');pl.setAttribute('fill','none');pl.setAttribute('stroke',nt.c||'#d21f3c');pl.setAttribute('stroke-width',nt.w||5);if(nt.o)pl.setAttribute('stroke-opacity',nt.o);pl.setAttribute('stroke-linecap',nt.o?'butt':'round');pl.setAttribute('stroke-linejoin','round');pl.dataset.id=nt.id;p.ov.appendChild(pl)})});
   if(this.sel)this.select(this.notes.some(n=>n.id===this.sel)?this.sel:null)}
  // the chosen note gets a dashed frame; it can then be dragged
- select(id){this.sel=id||null;this.pages.forEach(p=>{[...p.ov.querySelectorAll('.selbox')].forEach(e=>e.remove())});if(!id)return;for(const p of this.pages){const el=[...p.ov.querySelectorAll('.nt')].find(e=>e.dataset.id===id);if(!el)continue;let bb;try{bb=el.getBBox()}catch(e){return}const r=document.createElementNS(NS,'rect'),pad=12;r.setAttribute('class','selbox');r.setAttribute('x',bb.x-pad);r.setAttribute('y',bb.y-pad);r.setAttribute('width',bb.width+2*pad);r.setAttribute('height',bb.height+2*pad);r.setAttribute('rx',8);r.setAttribute('fill','rgba(37,99,235,.07)');r.setAttribute('stroke','#2563eb');r.setAttribute('stroke-width',2.5);r.setAttribute('stroke-dasharray','9 6');p.ov.appendChild(r);return}}
+ select(id){this.sel=id||null;this.pages.forEach(p=>{[...p.ov.querySelectorAll('.selbox')].forEach(e=>e.remove())});if(!id)return;for(const p of this.pages){const els=[...p.ov.querySelectorAll('.nt')].filter(e=>e.dataset.id===id);if(!els.length)continue;let bb;try{bb=els.map(e=>e.getBBox()).reduce((u,v)=>{const x=Math.min(u.x,v.x),y=Math.min(u.y,v.y);return {x,y,width:Math.max(u.x+u.width,v.x+v.width)-x,height:Math.max(u.y+u.height,v.y+v.height)-y}})}catch(e){return}const r=document.createElementNS(NS,'rect'),pad=12;r.setAttribute('class','selbox');r.setAttribute('x',bb.x-pad);r.setAttribute('y',bb.y-pad);r.setAttribute('width',bb.width+2*pad);r.setAttribute('height',bb.height+2*pad);r.setAttribute('rx',8);r.setAttribute('fill','rgba(37,99,235,.07)');r.setAttribute('stroke','#2563eb');r.setAttribute('stroke-width',2.5);r.setAttribute('stroke-dasharray','9 6');p.ov.appendChild(r);return}}
  // show everyone where we are: the bar lights up for a moment
  flash(bar,ms){this.pages.forEach(p=>{[...p.ov.querySelectorAll('.pt')].forEach(e=>e.remove())});clearTimeout(this._ft);const b=bar==null?null:this.box(bar);if(!b)return false;const p=this.pages[b.p-1];if(!p)return false;const R=1000*p.h/p.w,r=document.createElementNS(NS,'rect'),py=b.h*0.55;r.setAttribute('class','pt');r.setAttribute('x',b.x*1000-6);r.setAttribute('y',(b.y-py)*R);r.setAttribute('width',b.w*1000+12);r.setAttribute('height',(b.h+2*py)*R);r.setAttribute('rx',12);r.setAttribute('fill','rgba(240,162,58,.32)');r.setAttribute('stroke','#f0a23a');r.setAttribute('stroke-width',7);p.ov.appendChild(r);
   if(this.fit==='page'){const pv=this.perView(),first=pv===2?this.page-((this.page-1)%2):this.page;if(b.p<first||b.p>=first+pv)this.go(b.p)}else r.scrollIntoView({block:'center',behavior:'smooth'});
@@ -164,7 +203,7 @@ class SheetView{
  setDraw(mode,cb,opt){if(typeof opt==='string')opt={color:opt};this.draw=mode?Object.assign({mode,cb,color:'#d21f3c',w:5,o:0},opt||{}):null;this.root.classList.toggle('sv-draw',!!mode);if(mode!=='select'&&this.sel)this.select(null)}
  _xy(e,i){const r=this.pages[i].ov.getBoundingClientRect();return [(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height]}
  _near(e,i,x,y){const t=e.target.closest&&e.target.closest('.nt');if(t)return t.dataset.id;const p=this.pages[i],ar=p.h/p.w;let bd=0.035,id=null;const seg=(ax,ay,bx,by)=>{const vx=bx-ax,vy=(by-ay)*ar,wx=x-ax,wy=(y-ay)*ar,l=vx*vx+vy*vy,t=l?Math.max(0,Math.min(1,(wx*vx+wy*vy)/l)):0;return Math.hypot(wx-t*vx,wy-t*vy)};
-  this.notes.forEach(nt=>{const a=this.abs(nt);if(!a||a.p!==i+1)return;if(a.pts.length<4){const dd=Math.hypot(a.pts[0]-x,(a.pts[1]-y)*ar);if(dd<bd*1.6){bd=dd;id=nt.id}return}for(let k=0;k+3<a.pts.length;k+=2){const dd=seg(a.pts[k],a.pts[k+1],a.pts[k+2],a.pts[k+3]);if(dd<bd){bd=dd;id=nt.id}}});return id}
+  this.notes.forEach(nt=>{const a=this.abs(nt);if(!a||a.p!==i+1)return;if(a.pts.length<4){const dd=Math.hypot(a.pts[0]-x,(a.pts[1]-y)*ar);if(dd<bd*1.6){bd=dd;id=nt.id}return}this.segs(a).forEach(P=>{for(let k=0;k+3<P.length;k+=2){const dd=seg(P[k],P[k+1],P[k+2],P[k+3]);if(dd<bd){bd=dd;id=nt.id}}})});return id}
  _pd(e,i){const d=this.draw;if(!d)return;e.preventDefault();e.stopPropagation();const [x,y]=this._xy(e,i);
   if(d.mode==='erase'){const id=this._near(e,i,x,y);if(id)d.cb('erase',{id});return}
   if(d.mode==='select'){const id=this._near(e,i,x,y);this.select(id);d.cb('select',{id});if(!id)return;const p=this.pages[i];this._mv={i,id,x,y,dx:0,dy:0,els:[...p.ov.querySelectorAll('.nt,.selbox')].filter(el=>el.classList.contains('selbox')||el.dataset.id===id)};try{p.ov.setPointerCapture(e.pointerId)}catch(_){}return}
@@ -174,9 +213,14 @@ class SheetView{
   const s=this._st;if(!s||s.i!==i)return;e.preventDefault();const [x,y]=this._xy(e,i),n=s.pts.length;if(s.line)s.pts=[s.pts[0],s.pts[1],x,y];else{if(Math.hypot(x-s.pts[n-2],y-s.pts[n-1])<0.004)return;s.pts.push(x,y)}const p=this.pages[i],R=1000*p.h/p.w;let t='';for(let k=0;k<s.pts.length;k+=2)t+=(s.pts[k]*1000).toFixed(1)+','+(s.pts[k+1]*R).toFixed(1)+' ';s.pl.setAttribute('points',t)}
  _pu(e,i){const m=this._mv;if(m){this._mv=null;if(Math.hypot(m.dx,m.dy)<0.004){m.els.forEach(el=>el.removeAttribute('transform'));return}const nt=this.notes.find(n=>n.id===m.id),a=nt&&this.abs(nt);if(!a)return;const pts=[];for(let k=0;k<a.pts.length;k+=2)pts.push(Math.round((a.pts[k]+m.dx)*1e4)/1e4,Math.round((a.pts[k+1]+m.dy)*1e4)/1e4);this.draw.cb('move',{id:m.id,geo:this.rel({p:a.p,pts})});return}
   const s=this._st;if(!s)return;this._st=null;s.pl.remove();if(s.pts.length<4)return;const r=s.pts.map(v=>Math.round(v*1e4)/1e4);this.draw.cb(s.line?'line':'pen',this.rel({p:i+1,pts:r}))}
- // tie a stroke to the bar under its first point, when the part knows where its bars are
- rel(a){if(!this.map)return a;const x=a.pts[0],y=a.pts[1];let best=null,bd=1e9;this.map.forEach(b=>{if(b.p!==a.p)return;const dx=Math.max(b.x-x,0,x-(b.x+b.w)),dy=Math.max(b.y-y,0,y-(b.y+b.h)),d=dx*dx+dy*dy;if(d<bd){bd=d;best=b}});if(!best||bd>0.02)return a;
-  const pts=[];for(let k=0;k<a.pts.length;k+=2)pts.push(Math.round((a.pts[k]-best.x)/best.w*1e3)/1e3,Math.round((a.pts[k+1]-best.y)/best.h*1e3)/1e3);return {bar:best.n,pts}}
+ // every point of a stroke is tied to the bar it is on (or nearest to); the first point decides whether the stroke belongs to the music at all
+ rel(a){const M=this.map||this.dmap;if(!M)return a;const r3=v=>Math.round(v*1e3)/1e3;
+  const near=(x,y,prev)=>{let best=null,bd=1e9;for(const b of M){if(b.p!==a.p)continue;const dx=Math.max(b.x-x,0,x-(b.x+b.w)),dy=Math.max(b.y-y,0,y-(b.y+b.h));let d=dx*dx+dy*dy;if(prev&&Math.abs(b.y-prev.y)<1e-3)d*=0.6;if(d<bd){bd=d;best=b}}return [best,bd]};
+  const [b0,d0]=near(a.pts[0],a.pts[1]);if(!b0||d0>0.02)return a;const pts=[];let prev=b0;
+  for(let k=0;k<a.pts.length;k+=2){const x=a.pts[k],y=a.pts[k+1],b=near(x,y,prev)[0]||prev;prev=b;pts.push(b.n,r3((x-b.x)/b.w),r3((y-b.y)/b.h))}
+  const g={bar:b0.n,pb:1,pts};if(M!==this.map){g.p=a.p;g.ap=a.pts;g.det={nb:M.nb,ns:M.ns};const S=M.sys.filter(q=>q.p===a.p),sp=[];let ps=null;
+   for(let k=0;k<a.pts.length;k+=2){const x=a.pts[k],y=a.pts[k+1];let best=null,bd=1e9;S.forEach(q=>{let d=Math.max(q.y-y,0,y-(q.y+q.h));if(q===ps)d*=0.6;if(d<bd){bd=d;best=q}});ps=best;sp.push(best.i,r3((x-best.x)/best.w),r3((y-best.y)/best.h))}g.sp=sp}
+  return g}
 }
 SheetView.css='.sv{position:relative;overflow:hidden;background:#fff;touch-action:none}.sv.sv-width{overflow:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y}.sv-wrap{display:flex;flex-direction:row;direction:ltr;align-items:center;justify-content:center;width:100%;height:100%;gap:0}.sv-width .sv-wrap{flex-direction:column;height:auto;justify-content:flex-start}.sv-pg{position:relative;flex:0 0 auto;background:#fff}.sv-pg canvas{width:100%;height:100%;display:block}.sv-ov{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}.sv-draw .sv-ov{pointer-events:auto;touch-action:none;cursor:crosshair}.sv-msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#444;font:600 20px system-ui,sans-serif;background:#fff;text-align:center;padding:20px}.sv-msg[hidden]{display:none}.sv-ov .pt{animation:svpt .55s ease-in-out infinite alternate}@keyframes svpt{from{opacity:.45}to{opacity:1}}.sv-ov .nt{cursor:pointer}';
 G.SheetView=SheetView;
