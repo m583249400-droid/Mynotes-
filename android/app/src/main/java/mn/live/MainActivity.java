@@ -464,6 +464,57 @@ public class MainActivity extends Activity {
             }).start();
         }
 
+        /** a written song as a file in one fixed folder, Downloads/MyNotes/Songs: the same name is written over, a renamed song loses its old file */
+        @JavascriptInterface
+        public void saveSongFile(final String name0, final String text, final String oldName0) {
+            if (!local() || name0 == null || text == null) return;
+            new Thread(new Runnable() {
+                public void run() {
+                    synchronized (MainActivity.this) {
+                        try {
+                            String name = name0.replaceAll("[\\\\/:*?\"<>|]", "_") + ".mynotes.txt";
+                            String old = oldName0 == null || oldName0.length() == 0 ? null : oldName0.replaceAll("[\\\\/:*?\"<>|]", "_") + ".mynotes.txt";
+                            byte[] bytes = text.getBytes("UTF-8");
+                            if (Build.VERSION.SDK_INT >= 29) {
+                                String rel = Environment.DIRECTORY_DOWNLOADS + "/MyNotes/Songs/";
+                                Uri base = MediaStore.Downloads.EXTERNAL_CONTENT_URI;
+                                Uri u = null;
+                                for (String nm : new String[]{name, old}) {
+                                    if (nm == null) continue;
+                                    Cursor c = getContentResolver().query(base, new String[]{MediaStore.Downloads._ID}, MediaStore.Downloads.DISPLAY_NAME + "=? AND " + MediaStore.Downloads.RELATIVE_PATH + "=?", new String[]{nm, rel}, null);
+                                    if (c == null) continue;
+                                    while (c.moveToNext()) {
+                                        Uri x = ContentUris.withAppendedId(base, c.getLong(0));
+                                        if (nm.equals(name) && u == null) u = x;
+                                        else try { getContentResolver().delete(x, null, null); } catch (Exception e) { /* stays */ }
+                                    }
+                                    c.close();
+                                }
+                                if (u == null) {
+                                    ContentValues cv = new ContentValues();
+                                    cv.put(MediaStore.Downloads.DISPLAY_NAME, name);
+                                    cv.put(MediaStore.Downloads.MIME_TYPE, "text/plain");
+                                    cv.put(MediaStore.Downloads.RELATIVE_PATH, rel);
+                                    u = getContentResolver().insert(base, cv);
+                                }
+                                if (u == null) return;
+                                OutputStream out = getContentResolver().openOutputStream(u, "wt");
+                                out.write(bytes);
+                                out.close();
+                            } else {
+                                File dir = new File(new File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "MyNotes"), "Songs");
+                                dir.mkdirs();
+                                FileOutputStream out = new FileOutputStream(new File(dir, name));
+                                out.write(bytes);
+                                out.close();
+                                if (old != null && !old.equals(name)) new File(dir, old).delete();
+                            }
+                        } catch (Exception e) { /* the song itself is safe inside the app */ }
+                    }
+                }
+            }).start();
+        }
+
         /** a file the app made (PDF, MIDI, backup) goes to the Downloads folder */
         @JavascriptInterface
         public void saveFile(String name, String b64, String mime) {
