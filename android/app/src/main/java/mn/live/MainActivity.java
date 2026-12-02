@@ -464,6 +464,58 @@ public class MainActivity extends Activity {
             }).start();
         }
 
+        /** the evening's list to WhatsApp, mail or anywhere: the system share sheet */
+        @JavascriptInterface
+        public void shareText(final String text, final String title) {
+            if (!local() || text == null) return;
+            runOnUiThread(new Runnable() { public void run() {
+                try {
+                    Intent i = new Intent(Intent.ACTION_SEND);
+                    i.setType("text/plain");
+                    i.putExtra(Intent.EXTRA_TEXT, text);
+                    if (title != null) i.putExtra(Intent.EXTRA_SUBJECT, title);
+                    startActivity(Intent.createChooser(i, "שיתוף הרשימה"));
+                } catch (Exception e) { /* no app to share with */ }
+            }});
+        }
+
+        /** the same list as a picture: kept in Pictures/MyNotes and handed to the share sheet */
+        @JavascriptInterface
+        public void shareImage(final String b64, final String name0) {
+            if (!local() || b64 == null) return;
+            new Thread(new Runnable() { public void run() {
+                try {
+                    byte[] bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT);
+                    String name = (name0 == null || name0.length() == 0 ? "רשימה.png" : name0).replaceAll("[\\\\/:*?\"<>|]", "_");
+                    final Uri u;
+                    if (Build.VERSION.SDK_INT >= 29) {
+                        ContentValues cv = new ContentValues();
+                        cv.put(MediaStore.Images.Media.DISPLAY_NAME, name);
+                        cv.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
+                        cv.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/MyNotes/");
+                        u = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv);
+                        if (u == null) return;
+                        OutputStream out = getContentResolver().openOutputStream(u, "w");
+                        out.write(bytes);
+                        out.close();
+                    } else {
+                        String path = MediaStore.Images.Media.insertImage(getContentResolver(), android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.length), name, null);
+                        if (path == null) return;
+                        u = Uri.parse(path);
+                    }
+                    runOnUiThread(new Runnable() { public void run() {
+                        try {
+                            Intent i = new Intent(Intent.ACTION_SEND);
+                            i.setType("image/png");
+                            i.putExtra(Intent.EXTRA_STREAM, u);
+                            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                            startActivity(Intent.createChooser(i, "שיתוף הרשימה"));
+                        } catch (Exception e) { /* no app to share with */ }
+                    }});
+                } catch (Exception e) { /* nothing shared */ }
+            }}).start();
+        }
+
         /** a written song as a file in one fixed folder, Downloads/MyNotes/Songs: the same name is written over, a renamed song loses its old file */
         @JavascriptInterface
         public void saveSongFile(final String name0, final String text, final String oldName0) {
